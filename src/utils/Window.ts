@@ -94,20 +94,7 @@ export async function load(app: Electron.App) {
     }
   });
 
-  win.webContents.once('did-stop-loading', async () => {
-    if (await runJs('typeof backButton !== \'undefined\'')) {
-      if (win.webContents.navigationHistory.canGoBack()) {
-        runJs('backButton.style.opacity = \'100%\';');
-      } else {
-        runJs('backButton.style.opacity = \'30%\';');
-      }
-      if (win.webContents.navigationHistory.canGoForward()) {
-        runJs('forwardButton.style.opacity = \'100%\';');
-      } else {
-        runJs('forwardButton.style.opacity = \'30%\';');
-      }
-    }
-  });
+  win.webContents.on('did-navigate-in-page', () => refreshNavButtons());
 
   win.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
     if (!isMainFrame || errorCode === ERR_ABORTED || validatedURL.startsWith('file:')) return;
@@ -185,10 +172,13 @@ async function watchForPlayer(app: Electron.App, watchId: number) {
 function startActivityPoll(app: Electron.App) {
   stopActivityPoll();
   refreshPlayerControls();
+  refreshNavButtons();
   activityPoll = setInterval(() => {
     if (win.isDestroyed()) return stopActivityPoll();
     scheduleActivityUpdate(app);
     refreshPlayerControls();
+    // Deezer may re-render its top bar and drop the buttons, so they are put back here.
+    refreshNavButtons();
   }, ACTIVITY_POLL_MS);
 }
 
@@ -231,24 +221,40 @@ function injectPlayerHooks() {
          const playObserver = new MutationObserver(() => ipcRenderer.send('update_activity', false));
          playObserver.observe(document.querySelector('.chakra-button__group > button[data-testid^="play_button_"]'), { attributes: true, childList: false, subtree: false });
          document.querySelector('.chakra-button__group > button[data-testid^="play_button_"]').addEventListener('click', () => ipcRenderer.send('update_activity', false));`);
-  runJs(`const chakraStack = document.querySelector('#dzr-app > .naboo > div[class*="css-"] > div[class*="css-"] a.chakra-link');
-         const navContainer = document.createElement('div');
-         navContainer.style.display = 'flex';
-         navContainer.style.justifyContent = 'space-around';
-         const backButton = document.createElement('button');
-         backButton.addEventListener('click', () => ipcRenderer.send('nav_back'));
-         backButton.textContent = '<';
-         backButton.style.transform = 'scale(2, 4)';
-         backButton.style.opacity = '30%';
-         const forwardButton = document.createElement('button');
-         forwardButton.addEventListener('click', () => ipcRenderer.send('nav_forward'));
-         forwardButton.textContent = '>';
-         forwardButton.style.transform = 'scale(2, 4)';
-         forwardButton.style.opacity = '30%';
-         navContainer.appendChild(backButton);
-         navContainer.appendChild(forwardButton);
-         chakraStack.replaceWith(navContainer);`);
   setThumbarButtons();
+}
+
+function refreshNavButtons() {
+  if (win.isDestroyed()) return;
+  const history = win.webContents.navigationHistory;
+  // language=JavaScript
+  const code = `(() => {
+      const topbar = document.querySelector('.page-topbar');
+      if (!topbar) return;
+      let nav = document.getElementById('ddrpc-nav');
+      if (!nav) {
+        nav = document.createElement('div');
+        nav.id = 'ddrpc-nav';
+        nav.innerHTML = \`<style>
+            #ddrpc-nav { display: flex; gap: 8px; margin-right: 16px; flex-shrink: 0; }
+            #ddrpc-nav button { width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center;
+              justify-content: center; color: inherit; background: rgba(255, 255, 255, 0.08); cursor: pointer; }
+            #ddrpc-nav button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.16); }
+            #ddrpc-nav button:disabled { opacity: 0.3; cursor: default; }
+            #ddrpc-nav svg { width: 20px; height: 20px; }
+          </style>
+          <button data-dir="back" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></button>
+          <button data-dir="forward" aria-label="Forward"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg></button>\`;
+        nav.querySelector('[data-dir="back"]').addEventListener('click', () => ipcRenderer.send('nav_back'));
+        nav.querySelector('[data-dir="forward"]').addEventListener('click', () => ipcRenderer.send('nav_forward'));
+        topbar.prepend(nav);
+      }
+      nav.querySelector('[data-dir="back"]').disabled = ${!history.canGoBack()};
+      nav.querySelector('[data-dir="forward"]').disabled = ${!history.canGoForward()};
+    })()`;
+  runJs(code).catch(() => undefined);
 }
 
 export async function showWindow() {
