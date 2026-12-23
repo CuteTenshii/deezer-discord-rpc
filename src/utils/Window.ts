@@ -4,7 +4,7 @@ import * as Config from './Config';
 import * as RPC from './RPC';
 import { log } from './Log';
 import { runJs, wait } from '../functions';
-import { BrowserWindow, ipcMain, shell, nativeImage, session } from 'electron';
+import { BrowserWindow, globalShortcut, ipcMain, shell, nativeImage, session } from 'electron';
 import { setActivity } from './Activity';
 import { setPlayerState } from './Tray';
 
@@ -20,6 +20,11 @@ const ACTIVITY_DEBOUNCE_MS = 300;
 const RATE_CAPACITY = 4;
 const RATE_REFILL_MS = 5000;
 const CLEARED_ACTIVITY = 'cleared';
+const MEDIA_KEYS = {
+  MediaPlayPause: 'void dzPlayer.control.togglePause()',
+  MediaNextTrack: 'void dzPlayer.control.nextSong()',
+  MediaPreviousTrack: 'void dzPlayer.control.prevSong()',
+};
 
 export let win: BrowserWindow;
 let isQuitting = false;
@@ -184,6 +189,7 @@ async function watchForPlayer(app: Electron.App, watchId: number) {
 
 function startActivityPoll(app: Electron.App) {
   stopActivityPoll();
+  registerMediaKeys();
   refreshPlayerControls();
   activityPoll = setInterval(() => {
     if (win.isDestroyed()) return stopActivityPoll();
@@ -195,7 +201,22 @@ function startActivityPoll(app: Electron.App) {
 function stopActivityPoll() {
   clearInterval(activityPoll);
   activityPoll = undefined;
+  if (process.platform === 'win32') Object.keys(MEDIA_KEYS).forEach((key) => globalShortcut.unregister(key));
   setPlayerState(null);
+}
+
+// Windows drops Deezer's media session as soon as the music is paused and sends the next key press to another app,
+// so the play/pause key could pause the music but never resume it. Registering that key turns off Chromium's own
+// media key handling, so the next and previous keys have to be registered as well.
+function registerMediaKeys() {
+  if (process.platform !== 'win32') return;
+  for (const [key, code] of Object.entries(MEDIA_KEYS)) {
+    const registered = globalShortcut.register(key, () => {
+      // It has to count as a user gesture, otherwise Chromium's autoplay policy can block it.
+      win.webContents.executeJavaScript(code, true).then(() => refreshPlayerControls()).catch(console.error);
+    });
+    if (!registered) log('Window', 'Could not register the media key', key, '- another app is using it');
+  }
 }
 
 /** Sends the activity again even if the track is unchanged, e.g. after a setting that affects it. */
