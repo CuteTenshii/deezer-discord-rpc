@@ -19,7 +19,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@stylistic/eslint-plugin": "^5.10.0",
+    "@stylistic/eslint-plugin": "^6.1.2",
     "@types/node": "^26.6.5",
     "bun2nix": "^2.1.2",
     "cpy-cli": "^7.0.0",
